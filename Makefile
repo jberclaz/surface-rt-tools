@@ -29,10 +29,8 @@ install-osk:
 	install -Dm644 osk/srt-osk-cover-autostart.desktop $(AUTOSTART)/srt-osk-cover.desktop
 
 install-idle-lock:
-	install -Dm755 idle-lock/srt-idle-lock $(DESTDIR)$(BINDIR)/srt-idle-lock
 	install -Dm755 idle-lock/srt-idle-lock-start $(DESTDIR)$(BINDIR)/srt-idle-lock-start
 	install -Dm644 idle-lock/srt-idle-lock-autostart.desktop $(AUTOSTART)/srt-idle-lock.desktop
-	install -Dm644 idle-lock/srt-idle-lock.conf.example $(DESTDIR)$(DATADIR)/doc/surface-rt-tools/srt-idle-lock.conf.example
 
 install-charge-limit:
 	install -Dm755 charge-limit/charge-limit $(DESTDIR)$(SBINDIR)/charge-limit

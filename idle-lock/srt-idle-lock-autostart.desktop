@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Lock before sleep
-Comment=Lock the screen with gtklock after 5 min idle (like xfce4-screensaver on X11) and before every suspend
+Name=Lock when idle
+Comment=Lock the screen with gtklock when the power manager switches it off, and before every suspend
 Exec=srt-idle-lock-start
 OnlyShowIn=XFCE;
 NoDisplay=true

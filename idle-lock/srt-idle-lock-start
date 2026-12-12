@@ -1,16 +1,78 @@
 #!/bin/sh
-# srt-idle-lock-start: start swayidle for the session (autostart), replacing any earlier copy.
-# Locks after LOCK_AFTER s idle (default 5 min) and suspends after SUSPEND_AFTER s idle on
-# battery (default 15 min), both game-aware (see srt-idle-lock); locks before every suspend.
-# Screen off: xfce4-power-manager. Settings: ~/.config/srt-idle-lock.conf (shell syntax).
-LOCK_AFTER=300
-SUSPEND_AFTER=900
-CONF="${XDG_CONFIG_HOME:-$HOME/.config}/srt-idle-lock.conf"
-[ -r "$CONF" ] && . "$CONF"
+# srt-idle-lock-start: lock the session with gtklock when the screen switches off (Surface RT).
+#
+# Run once per session (XDG autostart); it replaces an earlier copy. It has no settings of
+# its own: everything is set in the Xfce Power Manager.
+#   Display > "Switch off after" (battery or AC)  screen off, and lock at the same moment
+#   System > "When inactive for"                  suspend when idle (power manager)
+#   Presentation mode (panel plugin)              no lock, no screen off, no suspend
+# Every suspend is locked first (logind, swayidle before-sleep). "Put to sleep after" has
+# no effect on Wayland: the power manager only uses "Switch off after" there.
+#
+# How: swayidle (Wayland ext-idle-notify) runs gtklock after the current "Switch off after"
+# delay. This script restarts it whenever a power manager setting changes or the charger is
+# plugged in or out. Apps holding a Wayland idle inhibitor (video players) delay it too.
+CH=xfce4-power-manager
+AC=/sys/class/power_supply/surface-rt-ac-adapter/online
+
+get() {	# key default
+	v=$(xfconf-query -c $CH -p "/$CH/$1" 2>/dev/null) || v=$2
+	echo "${v:-$2}"
+}
+
+# Seconds of idle before locking; 0 = never. Defaults are the power manager's.
+lock_after() {
+	[ "$(get presentation-mode false)" = true ] && { echo 0; return; }
+	[ "$(get dpms-enabled true)" = false ] && { echo 0; return; }
+	if [ "$(cat "$AC" 2>/dev/null)" = 1 ]; then m=$(get dpms-on-ac-off 15)
+	else m=$(get dpms-on-battery-off 10); fi
+	case "$m" in ''|*[!0-9]*) m=0 ;; esac
+	echo $((m * 60))
+}
+
+kill_tree() {	# pid: kill its descendants, deepest first
+	for c in $(pgrep -P "$1"); do kill_tree "$c"; kill "$c" 2>/dev/null; done
+}
+
+start_swayidle() {
+	if [ "$1" -gt 0 ]; then
+		swayidle -w timeout "$1" "gtklock -d" before-sleep "gtklock -d" lock "gtklock -d" &
+	else
+		swayidle -w before-sleep "gtklock -d" lock "gtklock -d" &
+	fi
+	SW=$!
+}
+
+# Events that may change the delay, one line each (content ignored).
+events() {
+	xfconf-query -c $CH -m &
+	udevadm monitor --udev --subsystem-match=power_supply &
+	wait
+}
+
+# Replace an earlier copy (its exit trap stops its swayidle) and any other swayidle.
+PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/srt-idle-lock-start.$(id -u).pid"
+if { read -r old < "$PIDFILE"; } 2>/dev/null && [ "$old" != $$ ] &&
+   tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q srt-idle-lock-start; then
+	kill "$old"
+fi
+echo $$ > "$PIDFILE"
 systemctl --user stop idle-lock-swayidle.service 2>/dev/null
 pkill -x swayidle
-I=srt-idle-lock
-exec swayidle -w \
-  timeout "$LOCK_AFTER" "$I lock" resume "$I cancel" \
-  timeout "$SUSPEND_AFTER" "$I suspend" resume "$I cancel" \
-  before-sleep "gtklock -d" lock "gtklock -d"
+
+trap 'kill_tree $$; [ "$(cat "$PIDFILE" 2>/dev/null)" = $$ ] && rm -f "$PIDFILE"' EXIT
+trap 'exit 0' INT TERM HUP
+
+events | {
+	CUR=$(lock_after)
+	start_swayidle "$CUR"
+	while read -r _; do
+		NEW=$(lock_after)
+		[ "$NEW" = "$CUR" ] && continue
+		kill "$SW" 2>/dev/null; wait "$SW" 2>/dev/null
+		CUR=$NEW
+		start_swayidle "$CUR"
+	done
+	kill "$SW" 2>/dev/null	# the watchers are gone: stopping
+} &
+wait $!
