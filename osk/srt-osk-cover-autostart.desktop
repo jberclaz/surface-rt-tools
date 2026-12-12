@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=On-screen keyboard (cover)
+Comment=Show wvkbd when the cover is detached, hide it when attached
+Exec=srt-osk-cover
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

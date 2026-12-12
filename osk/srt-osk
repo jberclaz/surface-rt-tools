@@ -1,0 +1,44 @@
+#!/bin/sh
+# srt-osk: on-screen keyboard (wvkbd) control and panel widget (Surface RT).
+#   srt-osk show | hide | toggle   show/hide the keyboard (it stays automatic: srt-osk-cover still
+#                                  shows it when the cover is detached, hides it when attached)
+#   srt-osk genmon                 output for the xfce4-genmon panel plugin (tap = toggle)
+#   srt-osk refresh                redraw the panel widget
+# wvkbd cannot report whether it is visible, so the state is kept in $STATE by this
+# script and by srt-osk-cover. Signals: USR1 = hide, USR2 = show.
+KBD=wvkbd-deskintl
+STATE="${XDG_RUNTIME_DIR:-/tmp}/osk.state"
+
+state=hidden
+[ -r "$STATE" ] && read -r state < "$STATE"
+
+refresh_panel() {
+  for p in $(xfconf-query -c xfce4-panel -l 2>/dev/null | sed -n 's#^/plugins/plugin-\([0-9]*\)$#\1#p'); do
+    [ "$(xfconf-query -c xfce4-panel -p /plugins/plugin-$p)" = genmon ] || continue
+    xfconf-query -c xfce4-panel -p /plugins/plugin-$p/command 2>/dev/null | grep -q "srt-osk genmon" &&
+      xfce4-panel --plugin-event=genmon-$p:refresh:bool:true 2>/dev/null
+  done
+}
+
+set_kbd() {   # $1 = shown | hidden
+  if [ "$1" = shown ]; then sig=USR2; else sig=USR1; fi
+  busybox pkill -$sig -x "$KBD" || { echo "osk: $KBD is not running" >&2; exit 1; }
+  echo "$1" > "$STATE"
+  refresh_panel
+}
+
+case "${1:-toggle}" in
+  show)    set_kbd shown ;;
+  hide)    set_kbd hidden ;;
+  toggle)  if [ "$state" = shown ]; then set_kbd hidden; else set_kbd shown; fi ;;
+  refresh) refresh_panel ;;
+  genmon)
+    if [ "$state" = shown ]; then
+      echo "<icon>keyboard-hide-symbolic</icon><iconclick>$0 toggle</iconclick>"
+      echo "<tool>On-screen keyboard shown&#10;Tap to hide it</tool>"
+    else
+      echo "<icon>input-keyboard-symbolic</icon><iconclick>$0 toggle</iconclick>"
+      echo "<tool>On-screen keyboard hidden&#10;Tap to show it</tool>"
+    fi ;;
+  *) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

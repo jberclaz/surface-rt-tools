@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Name=Rotation lock
+Comment=Lock the screen orientation, or let it follow the tablet
+Icon=rotation-locked-symbolic
+Exec=srt-rotate toggle
+Categories=Settings;
+Keywords=rotate;orientation;portrait;landscape;
+Actions=auto;landscape;portrait;portrait-flipped;
+
+[Desktop Action auto]
+Name=Auto-rotate
+Exec=srt-rotate auto
+
+[Desktop Action landscape]
+Name=Lock in landscape
+Exec=srt-rotate set landscape
+
+[Desktop Action portrait]
+Name=Lock in portrait
+Exec=srt-rotate set portrait
+
+[Desktop Action portrait-flipped]
+Name=Lock in portrait (flipped)
+Exec=srt-rotate set portrait-flipped

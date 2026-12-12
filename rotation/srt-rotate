@@ -1,0 +1,128 @@
+#!/bin/sh
+# srt-rotate: screen orientation control for the Surface RT (X11 and Wayland/labwc).
+#   srt-rotate auto            follow the accelerometer (rot8)
+#   srt-rotate lock            stop following, keep the current orientation
+#   srt-rotate toggle          auto <-> lock
+#   srt-rotate set ORIENT      lock to normal | left | right | inverted
+#                                (aliases: landscape, portrait, portrait-flipped, landscape-flipped)
+#   srt-rotate restore         apply the saved state (used at login)
+#   srt-rotate status          print mode and orientation
+#   srt-rotate genmon          output for the xfce4-genmon panel plugin
+STATE="${XDG_CONFIG_HOME:-$HOME/.config}/rotation.state"
+TOUCH="hid-over-i2c 03EB:8207"
+START="$(command -v srt-autorotate)"
+
+MODE=auto; ORIENT=normal
+[ -r "$STATE" ] && . "$STATE"
+
+save() { printf 'MODE=%s\nORIENT=%s\n' "$MODE" "$ORIENT" > "$STATE"; }
+
+if [ -n "$WAYLAND_DISPLAY" ]; then OUT=LVDS-1; else OUT=LVDS-0; fi
+
+current() {
+  if [ -n "$WAYLAND_DISPLAY" ]; then
+    case "$(wlr-randr --output "$OUT" 2>/dev/null | sed -n 's/^ *Transform: *//p')" in
+      90) echo left ;; 180) echo inverted ;; 270) echo right ;; *) echo normal ;;
+    esac
+  else
+    r=$(xrandr --query | sed -n "s/^$OUT connected[^(]*+[0-9]* \([a-z]*\) *(.*/\1/p")
+    case "$r" in left|right|inverted) echo "$r" ;; *) echo normal ;; esac
+  fi
+}
+
+apply() {
+  if [ -n "$WAYLAND_DISPLAY" ]; then
+    case "$1" in left) t=90 ;; inverted) t=180 ;; right) t=270 ;; *) t=normal ;; esac
+    wlr-randr --output "$OUT" --transform "$t"   # touch follows via labwc mapToOutput
+  else
+    case "$1" in
+      left)     m="0 -1 1 1 0 0 0 0 1" ;;
+      right)    m="0 1 0 -1 0 1 0 0 1" ;;
+      inverted) m="-1 0 1 0 -1 1 0 0 1" ;;
+      *)        m="1 0 0 0 1 0 0 0 1" ;;
+    esac
+    xrandr --output "$OUT" --rotate "$1"
+    for id in $(xinput list --id-only "$TOUCH" 2>/dev/null; xinput list | sed -n "s/.*$TOUCH.*id=\([0-9]*\).*/\1/p"); do
+      xinput set-prop "$id" "Coordinate Transformation Matrix" $m 2>/dev/null
+    done
+  fi
+}
+
+# rot8 runs in the transient user unit autorotate.service: it is running if that unit's
+# cgroup has processes. Shell builtins only (no fork); falls back to pgrep when the unit
+# does not exist (rot8 started by the setsid fallback in start_auto).
+running() {
+  for f in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/autorotate.service/cgroup.procs \
+           /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/autorotate.service/cgroup.procs; do
+    [ -r "$f" ] || continue
+    read -r pid < "$f" 2>/dev/null && [ -n "$pid" ] && return 0
+    return 1
+  done
+  busybox pgrep -x rot8 >/dev/null
+}
+start_auto() {
+  running && return
+  # own user unit, so rot8 does not die with the process that started it
+  systemctl --user reset-failed autorotate.service 2>/dev/null
+  systemd-run --user -q --collect --unit=autorotate \
+    -E WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -E DISPLAY="$DISPLAY" "$START" 2>/dev/null ||
+    { setsid "$START" >/dev/null 2>&1 < /dev/null & }
+}
+stop_auto() {
+  systemctl --user stop autorotate.service 2>/dev/null; pkill -x rot8
+  i=0; while running && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+}
+
+refresh_panel() {
+  for p in $(xfconf-query -c xfce4-panel -l 2>/dev/null | sed -n 's#^/plugins/plugin-\([0-9]*\)$#\1#p'); do
+    [ "$(xfconf-query -c xfce4-panel -p /plugins/plugin-$p)" = genmon ] || continue
+    xfconf-query -c xfce4-panel -p /plugins/plugin-$p/command 2>/dev/null | grep -q "srt-rotate genmon" &&
+      xfce4-panel --plugin-event=genmon-$p:refresh:bool:true 2>/dev/null
+  done
+}
+
+notify() { notify-send -t 1500 -h string:x-canonical-private-synchronous:rotation -i "$1" "$2" "$3" 2>/dev/null; }
+
+name() {
+  case "$1" in left) echo "portrait" ;; right) echo "portrait (flipped)" ;;
+    inverted) echo "landscape (flipped)" ;; *) echo "landscape" ;; esac
+}
+
+case "${1:-status}" in
+  auto)
+    MODE=auto; save; start_auto
+    notify rotation-allowed-symbolic "Auto-rotate on" "The screen follows the tablet"
+    refresh_panel ;;
+  lock)
+    stop_auto; MODE=lock; ORIENT=$(current); save
+    notify rotation-locked-symbolic "Orientation locked" "Locked in $(name "$ORIENT")"
+    refresh_panel ;;
+  toggle)
+    if [ "$MODE" = auto ] && running; then exec "$0" lock; else exec "$0" auto; fi ;;
+  set)
+    case "$2" in
+      landscape|normal) o=normal ;; portrait|left) o=left ;;
+      portrait-flipped|right) o=right ;; landscape-flipped|inverted) o=inverted ;;
+      *) echo "usage: srt-rotate set landscape|portrait|portrait-flipped|landscape-flipped" >&2; exit 2 ;;
+    esac
+    stop_auto; MODE=lock; ORIENT=$o; save; apply "$o"
+    notify rotation-locked-symbolic "Orientation locked" "Locked in $(name "$o")"
+    refresh_panel ;;
+  restore)
+    # a rot8 left over from an earlier login would rotate twice and poll the sensor twice
+    stop_auto
+    if [ "$MODE" = lock ]; then apply "$ORIENT"; else start_auto; fi ;;
+  status)
+    if running; then echo "mode=auto orientation=$(current)"; else echo "mode=lock orientation=$(current)"; fi ;;
+  genmon)
+    # Called by xfce4-genmon: every state change refreshes the panel (refresh_panel), so the
+    # plugin period can be long; no wlr-randr/xrandr here (the locked orientation is in $STATE).
+    if running; then
+      echo "<icon>rotation-allowed-symbolic</icon><iconclick>$0 toggle</iconclick>"
+      echo "<tool>Auto-rotate on&#10;Tap to lock the orientation</tool>"
+    else
+      echo "<icon>rotation-locked-symbolic</icon><iconclick>$0 toggle</iconclick>"
+      echo "<tool>Orientation locked: $(name "$ORIENT")&#10;Tap to follow the tablet</tool>"
+    fi ;;
+  *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

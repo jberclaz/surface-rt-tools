@@ -1,0 +1,16 @@
+#!/bin/sh
+# srt-idle-lock-start: start swayidle for the session (autostart), replacing any earlier copy.
+# Locks after LOCK_AFTER s idle (default 5 min) and suspends after SUSPEND_AFTER s idle on
+# battery (default 15 min), both game-aware (see srt-idle-lock); locks before every suspend.
+# Screen off: xfce4-power-manager. Settings: ~/.config/srt-idle-lock.conf (shell syntax).
+LOCK_AFTER=300
+SUSPEND_AFTER=900
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/srt-idle-lock.conf"
+[ -r "$CONF" ] && . "$CONF"
+systemctl --user stop idle-lock-swayidle.service 2>/dev/null
+pkill -x swayidle
+I=srt-idle-lock
+exec swayidle -w \
+  timeout "$LOCK_AFTER" "$I lock" resume "$I cancel" \
+  timeout "$SUSPEND_AFTER" "$I suspend" resume "$I cancel" \
+  before-sleep "gtklock -d" lock "gtklock -d"

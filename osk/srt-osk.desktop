@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Toggle on-screen keyboard
+Comment=Show or hide wvkbd
+Exec=srt-osk toggle
+Icon=input-keyboard
+Categories=Utility;Accessibility;

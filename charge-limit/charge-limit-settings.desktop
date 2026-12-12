@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Battery Charging
+GenericName=Battery charge limit
+Comment=Limit how far the battery charges while the adapter is plugged in
+Exec=charge-limit-settings
+Icon=battery-good-charging
+Categories=Settings;X-XFCE-SettingsDialog;X-XFCE-HardwareSettings;
+Keywords=battery;charge;limit;power;
+StartupNotify=true

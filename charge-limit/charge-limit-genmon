@@ -1,0 +1,45 @@
+#!/bin/sh
+# charge-limit-genmon: battery / charge-limit indicator for xfce4-genmon-plugin.
+# Plugin command: charge-limit-genmon   Period: 10 s. Click opens charge-limit-settings.
+
+CL=${CHARGE_LIMIT:-/usr/sbin/charge-limit}
+eval "$($CL status --short 2>/dev/null | tr ' ' '\n' | grep -E '^[a-z]+=[A-Za-z0-9_?-]*$')"
+
+case "$cap" in ''|*[!0-9]*)
+	echo "<txt>?</txt><tool>Battery information not available</tool>"; exit 0 ;;
+esac
+
+if   [ "$cap" -ge 90 ]; then lvl=full
+elif [ "$cap" -ge 60 ]; then lvl=good
+elif [ "$cap" -ge 30 ]; then lvl=low
+elif [ "$cap" -ge 10 ]; then lvl=caution
+else lvl=empty
+fi
+
+case "$status" in
+Charging) state="charging"; icon=battery-$lvl-charging ;;
+Full)     state="fully charged"; icon=battery-full-charged ;;
+*)        if [ "$ac" = 1 ]; then state="not charging"; else state="on battery"; fi
+          icon=battery-$lvl ;;
+esac
+
+case "$reason" in
+hold)          why="charging turned off" ;;
+limit-reached) why="limit reached, resumes at ${start} %" ;;
+below-limit)   why="charging to ${stop} %" ;;
+once)          why="charging to 100 % until unplugged" ;;
+full)          why="charging to 100 %" ;;
+floor)         why="below ${floor} %, charging anyway" ;;
+*)             why= ;;
+esac
+
+txt="${cap}%"
+[ "$ac" = 1 ] && [ "$status" != Charging ] && [ "$status" != Full ] && txt="${cap}% ⏸"
+
+tool="Battery ${cap} %, ${state}"
+[ "$ac" = 1 ] && [ -n "$why" ] && tool="$tool (${why})"
+[ "$ac" != 1 ] && [ "$once" = 1 ] && tool="$tool; full charge requested for the next time you plug in"
+
+echo "<icon>$icon</icon><iconclick>charge-limit-settings</iconclick>"
+echo "<txt>$txt</txt><txtclick>charge-limit-settings</txtclick>"
+echo "<tool>$tool</tool>"

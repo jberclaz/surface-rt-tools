@@ -1,0 +1,9 @@
+# Copy to ~/.config/srt-idle-lock.conf and edit. Shell syntax, read at session start.
+# Seconds of idle time before locking and before suspending (suspend only on battery).
+LOCK_AFTER=300
+SUSPEND_AFTER=900
+# Programs played with a gamepad: while one runs, lock/suspend wait until it ends,
+# then LOCK_GRACE / SUSPEND_GRACE more seconds.
+GAMES="retroarch dosbox x64 x64sc xvic amiberry-lite"
+LOCK_GRACE=60
+SUSPEND_GRACE=600

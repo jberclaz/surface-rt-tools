@@ -1,0 +1,3 @@
+# keyclick on Wayland reads key presses from evdev. Give the active seat user read access
+# to the Surface Touch/Type Cover keyboard only (like game controllers get it).
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="hid-over-i2c 045E:* Keyboard", TAG+="uaccess"

@@ -1,0 +1,24 @@
+#!/bin/sh
+# srt-osk-cover: on-screen keyboard (wvkbd) that shows itself when the Touch/Type Cover is
+# detached and hides when it is attached. The cover is the i2c device 5-0000
+# (created by i2c-hotplug-gpio only while the cover is connected).
+# Manual show/hide: srt-osk toggle (panel widget, menu entry "Toggle on-screen keyboard")
+COVER=/sys/bus/i2c/devices/5-0000
+wvkbd-deskintl --hidden -L 260 -H 300 &
+KBD=$!
+trap "kill $KBD 2>/dev/null" EXIT INT TERM
+sleep 1
+STATE="${XDG_RUNTIME_DIR:-/tmp}/osk.state"   # shared with srt-osk (panel widget)
+apply() {
+  if [ -e "$COVER" ]; then kill -USR1 $KBD 2>/dev/null; st=hidden; else kill -USR2 $KBD 2>/dev/null; st=shown; fi
+  echo "$st" > "$STATE"
+  srt-osk refresh 2>/dev/null
+}
+apply
+last=$([ -e "$COVER" ] && echo on || echo off)
+udevadm monitor --kernel --subsystem-match=i2c | while read -r _; do
+  kill -0 $KBD 2>/dev/null || exit 0
+  now=$([ -e "$COVER" ] && echo on || echo off)
+  [ "$now" = "$last" ] && continue
+  last=$now; apply
+done

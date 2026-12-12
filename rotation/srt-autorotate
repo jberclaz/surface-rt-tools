@@ -1,0 +1,17 @@
+#!/bin/sh
+# srt-autorotate: rotate screen + touchscreen with the accelerometer (Surface RT), via rot8.
+# Started and stopped by srt-rotate (auto/lock/restore); not meant to be run by hand.
+ACCEL=""
+for d in /sys/bus/iio/devices/iio:device*; do
+  [ "$(cat "$d/name" 2>/dev/null)" = "accel_3d" ] && ACCEL="$d" && break
+done
+[ -n "$ACCEL" ] || { echo "autorotate: accelerometer not found" >&2; exit 1; }
+if [ -n "$WAYLAND_DISPLAY" ]; then
+  # Wayland (labwc): rot8 rotates through wlr-randr; the touchscreen follows the
+  # output through <touch mapToOutput> in ~/.config/xfce4/labwc/rc.xml.
+  exec rot8 --display LVDS-1 --device "$ACCEL" --threshold 0.5 --sleep 500 "$@"
+fi
+# X11: rot8 only recognises the output when xrandr lists it as "primary"
+xrandr --output LVDS-0 --primary
+exec rot8 --display LVDS-0 --device "$ACCEL" \
+  --touchscreen "hid-over-i2c 03EB:8207" --threshold 0.5 --sleep 500 "$@"

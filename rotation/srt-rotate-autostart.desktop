@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Auto-rotate
+Comment=Restore the screen orientation setting (auto-rotate or locked) at login
+Exec=srt-rotate restore
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,178 @@
+#!/usr/bin/python3
+# charge-limit-settings: Xfce dialog for the Surface RT charge limit (charge-limit.service).
+# Reads the state with "charge-limit status --short"; changes it with
+# "pkexec /usr/sbin/charge-limit set|once|cancel-once" (polkit: no password on the local seat).
+
+import subprocess
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, GLib
+
+CL = "/usr/sbin/charge-limit"
+MODES = {
+    "limit": "Protect the battery: keep the charge between the two levels below",
+    "hold": "Don't charge: run from the adapter, the battery stays where it is",
+    "full": "Always charge to 100 %",
+}
+REASONS = {
+    "hold": "charging turned off",
+    "limit-reached": "limit reached, resumes at {start} %",
+    "below-limit": "charging to {stop} %",
+    "once": "charging to 100 % until unplugged",
+    "full": "charging to 100 %",
+    "floor": "below {floor} %, charging anyway",
+}
+
+
+def read_state():
+    try:
+        out = subprocess.run([CL, "status", "--short"], capture_output=True,
+                             text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    return dict(kv.split("=", 1) for kv in out.split() if "=" in kv)
+
+
+class Dialog(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Battery charging")
+        self.set_icon_name("battery-good-charging")
+        self.set_border_width(16)
+        self.set_resizable(False)
+        self.busy = False  # True while we set widgets from the state (no apply)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.add(box)
+
+        self.status = Gtk.Label(xalign=0)
+        self.status.set_line_wrap(True)
+        box.pack_start(self.status, False, False, 0)
+        box.pack_start(Gtk.Separator(), False, False, 4)
+
+        self.radios = {}
+        group = None
+        for mode, text in MODES.items():
+            r = Gtk.RadioButton.new_with_label_from_widget(group, text)
+            group = group or r
+            r.connect("toggled", self.on_mode, mode)
+            self.radios[mode] = r
+            box.pack_start(r, False, False, 0)
+            if mode == "limit":
+                grid = Gtk.Grid(column_spacing=8, row_spacing=6, margin_start=28)
+                self.start = Gtk.SpinButton.new_with_range(20, 97, 1)
+                self.stop = Gtk.SpinButton.new_with_range(23, 100, 1)
+                grid.attach(Gtk.Label(label="Start charging at or below", xalign=0), 0, 0, 1, 1)
+                grid.attach(self.start, 1, 0, 1, 1)
+                grid.attach(Gtk.Label(label="%"), 2, 0, 1, 1)
+                grid.attach(Gtk.Label(label="Stop charging at", xalign=0), 0, 1, 1, 1)
+                grid.attach(self.stop, 1, 1, 1, 1)
+                grid.attach(Gtk.Label(label="%"), 2, 1, 1, 1)
+                self.limits = grid
+                box.pack_start(grid, False, False, 0)
+                self.apply_id = None
+                self.start.connect("value-changed", self.on_limits)
+                self.stop.connect("value-changed", self.on_limits)
+
+        box.pack_start(Gtk.Separator(), False, False, 4)
+        self.once = Gtk.Button()
+        self.once.connect("clicked", self.on_once)
+        box.pack_start(self.once, False, False, 0)
+        self.once_note = Gtk.Label(xalign=0)
+        self.once_note.get_style_context().add_class("dim-label")
+        self.once_note.set_line_wrap(True)
+        box.pack_start(self.once_note, False, False, 0)
+
+        close = Gtk.Button(label="Close")
+        close.connect("clicked", lambda *_: self.destroy())
+        bb = Gtk.ButtonBox(layout_style=Gtk.ButtonBoxStyle.END)
+        bb.add(close)
+        box.pack_start(bb, False, False, 6)
+
+        self.state = {}
+        self.refresh()
+        GLib.timeout_add_seconds(5, self.refresh)
+
+    # --- state -> widgets
+    def refresh(self):
+        st = read_state()
+        if not st:
+            self.status.set_text("The charge-limit service is not available.")
+            return True
+        self.state = st
+        self.busy = True
+        mode = st.get("mode", "limit")
+        if mode in self.radios:
+            self.radios[mode].set_active(True)
+        if self.apply_id is None:  # don't fight the user while they edit
+            self.start.set_value(int(st.get("start", 75)))
+            self.stop.set_value(int(st.get("stop", 80)))
+        self.limits.set_sensitive(mode == "limit")
+        self.busy = False
+
+        cap, ac, status = st.get("cap", "?"), st.get("ac"), st.get("status", "").replace("_", " ")
+        if ac == "1":
+            where = "on adapter, " + ("charging" if status == "Charging" else
+                                      "fully charged" if status == "Full" else "not charging")
+            why = REASONS.get(st.get("reason"), "").format(**st)
+            text = f"Battery {cap} % · {where}" + (f" ({why})" if why else "")
+        else:
+            text = f"Battery {cap} % · on battery"
+        self.status.set_text(text)
+
+        if st.get("once") == "1":
+            self.once.set_label(f"Cancel full charge (back to: {mode})")
+            self.once_note.set_text("Charging to 100 %. Ends by itself when the adapter is unplugged.")
+        else:
+            self.once.set_label("Charge to 100 % now")
+            self.once_note.set_text("One time, until the adapter is unplugged; "
+                                    "then the setting above applies again.")
+        self.once.set_sensitive(mode != "full")
+        return True
+
+    # --- widgets -> charge-limit
+    def run_cl(self, *args):
+        p = subprocess.run(["pkexec", CL, *args], capture_output=True, text=True)
+        if p.returncode not in (0, 126):  # 126 = authentication dismissed
+            d = Gtk.MessageDialog(transient_for=self, modal=True,
+                                  message_type=Gtk.MessageType.ERROR,
+                                  buttons=Gtk.ButtonsType.CLOSE,
+                                  text="Could not change the charging setting")
+            d.format_secondary_text(p.stderr.strip() or f"exit status {p.returncode}")
+            d.run()
+            d.destroy()
+        self.refresh()
+
+    def on_mode(self, radio, mode):
+        if self.busy or not radio.get_active():
+            return
+        self.limits.set_sensitive(mode == "limit")
+        self.run_cl("set", f"MODE={mode}")
+
+    def on_limits(self, *_):
+        if self.busy:
+            return
+        if self.stop.get_value_as_int() < self.start.get_value_as_int() + 3:
+            if self.stop.is_focus():
+                self.start.set_value(self.stop.get_value_as_int() - 3)
+            else:
+                self.stop.set_value(self.start.get_value_as_int() + 3)
+        if self.apply_id:
+            GLib.source_remove(self.apply_id)
+        self.apply_id = GLib.timeout_add(800, self.apply_limits)  # wait until the user stops clicking
+
+    def apply_limits(self):
+        self.apply_id = None
+        self.run_cl("set", f"START={self.start.get_value_as_int()}",
+                    f"STOP={self.stop.get_value_as_int()}")
+        return False
+
+    def on_once(self, *_):
+        self.run_cl("cancel-once" if self.state.get("once") == "1" else "once")
+
+
+if __name__ == "__main__":
+    w = Dialog()
+    w.connect("destroy", Gtk.main_quit)
+    w.show_all()
+    Gtk.main()
