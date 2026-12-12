@@ -4,9 +4,13 @@
 # (created by i2c-hotplug-gpio only while the cover is connected).
 # Manual show/hide: srt-osk toggle (panel widget, menu entry "Toggle on-screen keyboard")
 COVER=/sys/bus/i2c/devices/5-0000
+# On exit, stop everything this script started (wvkbd, udevadm, the loop). The monitor loop
+# runs in the background and the shell waits for it, so SIGTERM is handled at once: a
+# foreground pipeline would defer the trap until the next udev event.
+trap 'pkill -P $$ 2>/dev/null' EXIT
+trap 'exit 0' INT TERM
 wvkbd-deskintl --hidden -L 260 -H 300 &
 KBD=$!
-trap "kill $KBD 2>/dev/null" EXIT INT TERM
 sleep 1
 STATE="${XDG_RUNTIME_DIR:-/tmp}/osk.state"   # shared with srt-osk (panel widget)
 apply() {
@@ -21,4 +25,5 @@ udevadm monitor --kernel --subsystem-match=i2c | while read -r _; do
   now=$([ -e "$COVER" ] && echo on || echo off)
   [ "$now" = "$last" ] && continue
   last=$now; apply
-done
+done &
+wait $!
