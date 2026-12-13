@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 # charge-limit-settings: Xfce dialog for the Surface RT charge limit (charge-limit.service).
 # Reads the state with "charge-limit status --short"; changes it with
-# "pkexec /usr/sbin/charge-limit set|once|cancel-once" (polkit: no password on the local seat).
+# "pkexec /usr/sbin/charge-limit set|once|cancel-once|enable" (polkit: no password on the local
+# seat). Each change also starts the service and enables it at boot if it wasn't.
 
 import subprocess
 import gi
@@ -11,10 +12,11 @@ from gi.repository import Gtk, GLib
 
 CL = "/usr/sbin/charge-limit"
 MODES = {
-    "limit": "Protect the battery: keep the charge between the two levels below",
+    "full": "Charge normally (to 100 %)",
     "hold": "Don't charge: run from the adapter, the battery stays where it is",
-    "full": "Always charge to 100 %",
+    "limit": "Limit charging, to protect the battery:",
 }
+MODE_NAMES = {"full": "charge normally", "hold": "don't charge", "limit": "limit charging"}
 REASONS = {
     "hold": "charging turned off",
     "limit-reached": "limit reached, resumes at {start} %",
@@ -48,6 +50,22 @@ class Dialog(Gtk.Window):
         self.status = Gtk.Label(xalign=0)
         self.status.set_line_wrap(True)
         box.pack_start(self.status, False, False, 0)
+
+        # Shown only while the service isn't running: then nothing enforces the setting.
+        self.warn = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.warn.pack_start(Gtk.Image.new_from_icon_name("dialog-warning", Gtk.IconSize.BUTTON),
+                             False, False, 0)
+        warn_text = Gtk.Label(xalign=0, label="The charge-limit service is not running: "
+                              "this setting is not applied.")
+        warn_text.set_line_wrap(True)
+        warn_text.set_max_width_chars(40)
+        self.warn.pack_start(warn_text, True, True, 0)
+        start = Gtk.Button(label="Start")
+        start.set_valign(Gtk.Align.CENTER)
+        start.connect("clicked", lambda *_: self.run_cl("enable"))
+        self.warn.pack_start(start, False, False, 0)
+        self.warn.set_no_show_all(True)
+        box.pack_start(self.warn, False, False, 0)
         box.pack_start(Gtk.Separator(), False, False, 4)
 
         self.radios = {}
@@ -62,7 +80,7 @@ class Dialog(Gtk.Window):
                 grid = Gtk.Grid(column_spacing=8, row_spacing=6, margin_start=28)
                 self.start = Gtk.SpinButton.new_with_range(20, 97, 1)
                 self.stop = Gtk.SpinButton.new_with_range(23, 100, 1)
-                grid.attach(Gtk.Label(label="Start charging at or below", xalign=0), 0, 0, 1, 1)
+                grid.attach(Gtk.Label(label="Start charging at", xalign=0), 0, 0, 1, 1)
                 grid.attach(self.start, 1, 0, 1, 1)
                 grid.attach(Gtk.Label(label="%"), 2, 0, 1, 1)
                 grid.attach(Gtk.Label(label="Stop charging at", xalign=0), 0, 1, 1, 1)
@@ -97,8 +115,15 @@ class Dialog(Gtk.Window):
     def refresh(self):
         st = read_state()
         if not st:
-            self.status.set_text("The charge-limit service is not available.")
+            self.status.set_text("Battery charging information is not available.")
             return True
+        enforced = st.get("service") != "inactive"
+        if enforced:
+            self.warn.hide()
+        else:  # show() each widget: show_all() does nothing on a no-show-all widget
+            for w in self.warn.get_children():
+                w.show()
+            self.warn.show()
         self.state = st
         self.busy = True
         mode = st.get("mode", "limit")
@@ -114,14 +139,14 @@ class Dialog(Gtk.Window):
         if ac == "1":
             where = "on adapter, " + ("charging" if status == "Charging" else
                                       "fully charged" if status == "Full" else "not charging")
-            why = REASONS.get(st.get("reason"), "").format(**st)
+            why = REASONS.get(st.get("reason"), "").format(**st) if enforced else ""
             text = f"Battery {cap} % · {where}" + (f" ({why})" if why else "")
         else:
             text = f"Battery {cap} % · on battery"
         self.status.set_text(text)
 
         if st.get("once") == "1":
-            self.once.set_label(f"Cancel full charge (back to: {mode})")
+            self.once.set_label(f"Cancel full charge (back to: {MODE_NAMES.get(mode, mode)})")
             self.once_note.set_text("Charging to 100 %. Ends by itself when the adapter is unplugged.")
         else:
             self.once.set_label("Charge to 100 % now")

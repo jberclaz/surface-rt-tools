@@ -17,7 +17,8 @@ for an Xfce desktop (X11, or Wayland with labwc). Each part can be installed on 
 sudo make install                 # everything
 sudo make install-rotation        # or one part: install-osk, install-idle-lock,
                                   # install-charge-limit, install-config
-sudo systemctl enable --now charge-limit    # if you installed charge-limit
+sudo systemctl preset charge-limit          # if you installed charge-limit with make
+                                            # (packages apply the preset themselves)
 ```
 
 `DESTDIR`, `PREFIX` and `SYSCONFDIR` work as usual. Scripts go to `/usr/bin` (`charge-limit` to

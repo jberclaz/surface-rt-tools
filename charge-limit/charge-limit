@@ -5,7 +5,7 @@
 # The EC keeps the value across suspend, reboot and power-off, so "stop" and every
 # exit path write 100 (normal charging). See LOG.md 2026-11-23.
 #
-# Usage: charge-limit run | stop | status [--short] | set KEY=VALUE... |
+# Usage: charge-limit run | stop | status [--short] | set KEY=VALUE... | enable |
 #                     limit | hold | full | once | cancel-once | on | off
 #   run          loop (systemd service); applies the policy every $INTERVAL s, and at
 #                once on SIGUSR1
@@ -13,6 +13,9 @@
 #   status       show EC limit value, battery state, mode (--short: one key=value line)
 #   set          change MODE (limit|hold|full), START, STOP in $CONF; used by the GUI
 #                through pkexec. Values are validated before anything is written.
+#                Like once/cancel-once and enable, it also makes sure the service runs
+#                and starts at boot: the policy is only enforced by the service.
+#   enable       start the service and enable it at boot (systemctl enable --now)
 #   limit        MODE=limit: keep the battery between START and STOP (default)
 #   hold         MODE=hold: never charge while plugged in (battery idle), except below FLOOR
 #   full         MODE=full: charge normally to 100 %
@@ -122,9 +125,25 @@ need_root() {
 	[ "$(id -u)" = 0 ] || [ -n "$CHARGE_LIMIT_CONF" ] || { echo "charge-limit: $1 needs root (sudo or pkexec)" >&2; exit 1; }
 }
 
+# service_state: active | inactive (not running) | none (no systemd, or test mode)
+service_state() {
+	[ -z "$CHARGE_LIMIT_CONF" ] && command -v systemctl >/dev/null 2>&1 || { echo none; return; }
+	if systemctl -q is-active "$UNIT" 2>/dev/null; then echo active; else echo inactive; fi
+}
+
+# The setting is only kept by the service (hysteresis, re-applying after boot): make sure
+# it runs and starts at boot. A fresh install enables it through the systemd preset.
+ensure_service() {
+	[ "$(service_state)" = none ] && return 0
+	systemctl -q is-enabled "$UNIT" 2>/dev/null ||
+		{ systemctl -q enable "$UNIT" && logger -t charge-limit "service enabled at boot"; }
+	systemctl -q is-active "$UNIT" 2>/dev/null || systemctl start "$UNIT"
+}
+
 # After changing $CONF: let the daemon apply it now, or apply here if it isn't running.
 kick() {
-	if [ -z "$CHARGE_LIMIT_CONF" ] && systemctl -q is-active "$UNIT" 2>/dev/null; then
+	ensure_service
+	if [ "$(service_state)" = active ]; then
 		systemctl kill -s USR1 --kill-whom=main "$UNIT"
 		sleep 1
 	else
@@ -174,6 +193,7 @@ hold|limit|full) do_set "MODE=$1"
 	echo "mode $1: EC limit $(read_limit), battery $(cat $BAT/capacity)%" ;;
 once)        need_root once; conf_set ONCE 1; kick ;;
 cancel-once) need_root cancel-once; conf_set ONCE 0; kick ;;
+enable)      need_root enable; kick ;;
 on)    write_limit 100 ;;
 off)   write_limit 0 ;;
 status)
@@ -181,11 +201,12 @@ status)
 	cur=$(read_limit); LAST=$cur; REASON=; [ -n "$cap" ] && policy
 	st=$(cat $BAT/status 2>/dev/null)
 	if [ "$2" = --short ]; then
-		echo "mode=$MODE once=$ONCE start=$START stop=$STOP floor=$FLOOR cap=${cap:-?} ac=${ac:-?} ec=${cur:-?} status=$(echo "${st:-Unknown}" | tr ' ' _) reason=${REASON:-?}"
+		echo "mode=$MODE once=$ONCE start=$START stop=$STOP floor=$FLOOR cap=${cap:-?} ac=${ac:-?} ec=${cur:-?} status=$(echo "${st:-Unknown}" | tr ' ' _) reason=${REASON:-?} service=$(service_state)"
 	else
 		echo "EC limit: ${cur:-?} (0 = not charging, 100 = normal)"
 		echo "battery: ${cap}% $st, current $(cat $BAT/current_now 2>/dev/null) uA, ac=$ac"
 		echo "policy: mode=$MODE once=$ONCE enabled=$ENABLED start=$START stop=$STOP floor=$FLOOR reason=$REASON"
+		echo "service: $(service_state)$([ "$(service_state)" = inactive ] && echo ' - the setting is not enforced; start it with: sudo charge-limit enable')"
 	fi ;;
-*) echo "usage: $0 run|stop|status [--short]|set KEY=VALUE...|limit|hold|full|once|cancel-once|on|off" >&2; exit 2 ;;
+*) echo "usage: $0 run|stop|status [--short]|set KEY=VALUE...|enable|limit|hold|full|once|cancel-once|on|off" >&2; exit 2 ;;
 esac

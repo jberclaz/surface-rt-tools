@@ -1,0 +1,3 @@
+# Start the Surface RT charge limit at boot on a fresh install (systemd preset).
+# The setting itself is chosen in Settings > Battery Charging (default: limit 75-80 %).
+enable charge-limit.service

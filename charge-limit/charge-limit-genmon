@@ -39,6 +39,8 @@ txt="${cap}%"
 tool="Battery ${cap} %, ${state}"
 [ "$ac" = 1 ] && [ -n "$why" ] && tool="$tool (${why})"
 [ "$ac" != 1 ] && [ "$once" = 1 ] && tool="$tool; full charge requested for the next time you plug in"
+[ "$service" = inactive ] && tool="$tool
+Charge limit service not running: the charging setting is not applied (click to open the settings)"
 
 echo "<icon>$icon</icon><iconclick>charge-limit-settings</iconclick>"
 echo "<txt>$txt</txt><txtclick>charge-limit-settings</txtclick>"

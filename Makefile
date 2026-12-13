@@ -7,6 +7,7 @@ SBINDIR ?= $(PREFIX)/sbin
 DATADIR ?= $(PREFIX)/share
 UDEVDIR ?= $(PREFIX)/lib/udev/rules.d
 UNITDIR ?= $(PREFIX)/lib/systemd/system
+PRESETDIR ?= $(PREFIX)/lib/systemd/system-preset
 SYSCONFDIR ?= /etc
 AUTOSTART = $(DESTDIR)$(SYSCONFDIR)/xdg/autostart
 APPS = $(DESTDIR)$(DATADIR)/applications
@@ -36,6 +37,7 @@ install-charge-limit:
 	install -Dm755 charge-limit/charge-limit $(DESTDIR)$(SBINDIR)/charge-limit
 	install -Dm644 charge-limit/charge-limit.conf $(DESTDIR)$(SYSCONFDIR)/charge-limit.conf
 	install -Dm644 charge-limit/charge-limit.service $(DESTDIR)$(UNITDIR)/charge-limit.service
+	install -Dm644 charge-limit/80-charge-limit.preset $(DESTDIR)$(PRESETDIR)/80-charge-limit.preset
 	install -Dm755 charge-limit/charge-limit-genmon $(DESTDIR)$(BINDIR)/charge-limit-genmon
 	install -Dm755 charge-limit/charge-limit-settings $(DESTDIR)$(BINDIR)/charge-limit-settings
 	install -Dm644 charge-limit/charge-limit-settings.desktop $(APPS)/charge-limit-settings.desktop
